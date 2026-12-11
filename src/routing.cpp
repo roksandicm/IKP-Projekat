@@ -13,7 +13,7 @@ namespace ikp
             !valid_message(query))
             return false;
         size_t capacity = 0;
-        topology.for_each([&](uint64_t, const NodeConfig &child)
+        topology.for_each([&](uint32_t, const NodeConfig &child)
                           {
         if (child.parent_id == self_id && topology.covers(child.id, query))
             ++capacity; });
@@ -27,7 +27,7 @@ namespace ikp
         ids_ = new (std::nothrow) uint32_t[capacity];
         if (!ids_)
             return false;
-        topology.for_each([&](uint64_t, const NodeConfig &child)
+        topology.for_each([&](uint32_t, const NodeConfig &child)
                           {
         if (child.parent_id == self_id && topology.covers(child.id, query))
             ids_[count_++] = child.id; });

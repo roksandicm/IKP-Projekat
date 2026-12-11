@@ -30,7 +30,8 @@ nema implementaciju. Njegova potvrda kompatibilnosti ostaje za integraciju.
 
 `enqueue_*` potvrđuje prijem u red. Stvarni neuspeh slanja povećava `failures()`
 i gasi odgovarajuću vezu. Student 2 mora koristiti rok aktivnog upita i pratiti
-prekide veza. `parent_closed()` označava prekid ili neispravnu poruku roditelja.
+prekide veza. `parent_closed()` označava prekid ili neispravnu poruku roditelja,
+ne lokalni `stop()`.
 TC se gasi kada `receive_message` vrati false. Za idle veze TC prvo proverava
 readiness, kao TP, da odsustvo poruka ne smatra istekom roka celog servisa.
 Posle neuspelog slanja/prijema delimičnog okvira veza se više ne koristi.
@@ -46,8 +47,8 @@ Zatvaranje soket handle-ova odloženo je do destruktora radi bezbednog
 izlaska spoljnih niti. Više istovremenih poziva stop/destrukcije nije podržano.
 
 Transport je jedna sesija. Ponovni start iste instance nije podržan.
-`Topology` i lista potomaka se ne menjaju dok rade niti. HashMap sama nema
-zaključavanje. Deljene mape Studenta 2 zahtevaju spoljašnju sinhronizaciju.
+`Topology` i lista potomaka se ne menjaju dok rade niti. `HashMap<Key, Value, Hash>` je generička po
+ključu i vrednosti i nema zaključavanje. Deljene mape Studenta 2 zahtevaju spoljašnju sinhronizaciju.
 
 ## Protokol v1
 

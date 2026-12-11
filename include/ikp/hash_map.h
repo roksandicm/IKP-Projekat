@@ -5,32 +5,50 @@
 
 namespace ikp
 {
-    // Separate chaining. Values are copied. Callers synchronize shared access.
-    // References remain valid across rehash, until erase/clear/destruction.
-    template <class Value>
+    // Default hash for integer and enum keys (splitmix64 finalizer).
+    // For other key types pass a custom Hash with: size_t operator()(const Key &) const.
+    template <class Key>
+    struct Hasher
+    {
+        size_t operator()(const Key &key) const
+        {
+            uint64_t x = static_cast<uint64_t>(key);
+            x ^= x >> 30;
+            x *= UINT64_C(0xbf58476d1ce4e5b9);
+            x ^= x >> 27;
+            x *= UINT64_C(0x94d049bb133111eb);
+            x ^= x >> 31;
+            return static_cast<size_t>(x);
+        }
+    };
+
+    // Generic hash map with separate chaining (no STL).
+    // Key must be copyable and comparable with ==, Value must be copyable.
+    // Capacity doubles when the load factor reaches 3/4.
+    // Not synchronized: callers protect shared instances with their own lock.
+    // Pointers returned by find stay valid across rehash, until erase/clear/destruction.
+    template <class Key, class Value, class Hash = Hasher<Key>>
     class HashMap
     {
         struct Entry
         {
-            uint64_t key;
+            Key key;
             Value value;
             Entry *next;
-            Entry(uint64_t k, const Value &v, Entry *n) : key(k), value(v), next(n)
+            Entry(const Key &k, const Value &v, Entry *n) : key(k), value(v), next(n)
             {
             }
         };
         Entry **buckets_ = nullptr;
         size_t capacity_ = 0;
         size_t size_ = 0;
-        static size_t bucket(uint64_t key, size_t capacity)
+        Hash hash_;
+
+        size_t bucket(const Key &key, size_t capacity) const
         {
-            key ^= key >> 30;
-            key *= UINT64_C(0xbf58476d1ce4e5b9);
-            key ^= key >> 27;
-            key *= UINT64_C(0x94d049bb133111eb);
-            key ^= key >> 31;
-            return static_cast<size_t>(key % capacity);
+            return hash_(key) % capacity;
         }
+        // Moves every entry into a new bucket array. Entries are relinked, not copied.
         bool rehash(size_t capacity)
         {
             Entry **next = new (std::nothrow) Entry *[capacity]();
@@ -63,7 +81,9 @@ namespace ikp
         }
         HashMap(const HashMap &) = delete;
         HashMap &operator=(const HashMap &) = delete;
-        Value *find(uint64_t key)
+
+        // Returns a pointer to the stored value, or nullptr if the key is absent. O(1) average.
+        Value *find(const Key &key)
         {
             if (!capacity_)
                 return nullptr;
@@ -72,11 +92,12 @@ namespace ikp
                     return &e->value;
             return nullptr;
         }
-        const Value *find(uint64_t key) const
+        const Value *find(const Key &key) const
         {
             return const_cast<HashMap *>(this)->find(key);
         }
-        bool insert(uint64_t key, const Value &value)
+        // Inserts a copy of value. Returns false for a duplicate key or allocation failure.
+        bool insert(const Key &key, const Value &value)
         {
             if (find(key))
                 return false;
@@ -95,7 +116,8 @@ namespace ikp
             ++size_;
             return true;
         }
-        bool erase(uint64_t key)
+        // Removes the key. Returns false if it was not present.
+        bool erase(const Key &key)
         {
             if (!capacity_)
                 return false;
@@ -114,6 +136,7 @@ namespace ikp
             }
             return false;
         }
+        // Removes all entries. The bucket array is kept for reuse.
         void clear()
         {
             for (size_t i = 0; i < capacity_; ++i)
@@ -127,16 +150,19 @@ namespace ikp
             }
             size_ = 0;
         }
+        // Number of stored entries.
         size_t size() const
         {
             return size_;
         }
+        // Calls visitor(key, value) for every entry, in unspecified order.
+        // The visitor must not insert into or erase from this map.
         template <class Visitor>
         void for_each(Visitor visitor) const
         {
             for (size_t i = 0; i < capacity_; ++i)
                 for (Entry *e = buckets_[i]; e; e = e->next)
-                    visitor(e->key, static_cast<const Value &>(e->value));
+                    visitor(static_cast<const Key &>(e->key), static_cast<const Value &>(e->value));
         }
     };
 } // namespace ikp

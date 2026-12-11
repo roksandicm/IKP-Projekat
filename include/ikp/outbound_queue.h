@@ -1,14 +1,18 @@
 #pragma once
 #include "ikp/network.h"
-#include <new>
 namespace ikp
 {
+    // One frame waiting for TS: destination socket and the message to encode.
     struct OutboundMessage
     {
         SOCKET socket = INVALID_SOCKET;
         Message message;
     };
-    // Bounded linked FIFO. close() wakes all waiters and allows the consumer to drain.
+
+    // Bounded, thread-safe FIFO implemented as a singly linked list (no STL).
+    // Many producers (workers) push, one consumer (TS) pops. A full queue blocks
+    // producers (backpressure). close() wakes every waiter; the consumer may still
+    // drain messages that were accepted before close.
     class OutboundQueue
     {
         struct Entry
@@ -25,79 +29,21 @@ namespace ikp
         CONDITION_VARIABLE readable_, writable_;
 
     public:
-        explicit OutboundQueue(size_t limit = 4096) : limit_(limit ? limit : 1)
-        {
-            InitializeCriticalSection(&lock_);
-            InitializeConditionVariable(&readable_);
-            InitializeConditionVariable(&writable_);
-        }
-        ~OutboundQueue()
-        {
-            close();
-            while (head_)
-            {
-                Entry *entry = head_;
-                head_ = head_->next;
-                delete entry;
-            }
-            DeleteCriticalSection(&lock_);
-        }
+        // limit is the maximum number of queued messages; 0 is treated as 1.
+        explicit OutboundQueue(size_t limit = 4096);
+        // Closes the queue and frees messages that were never sent.
+        ~OutboundQueue();
         OutboundQueue(const OutboundQueue &) = delete;
         OutboundQueue &operator=(const OutboundQueue &) = delete;
-        bool push(const OutboundMessage &item)
-        {
-            EnterCriticalSection(&lock_);
-            while (size_ == limit_ && !closed_)
-                SleepConditionVariableCS(&writable_, &lock_, INFINITE);
-            if (closed_)
-            {
-                LeaveCriticalSection(&lock_);
-                return false;
-            }
-            Entry *entry = new (std::nothrow) Entry{item, nullptr};
-            if (!entry)
-            {
-                LeaveCriticalSection(&lock_);
-                return false;
-            }
-            if (tail_)
-                tail_->next = entry;
-            else
-                head_ = entry;
-            tail_ = entry;
-            ++size_;
-            WakeConditionVariable(&readable_);
-            LeaveCriticalSection(&lock_);
-            return true;
-        }
-        bool pop(OutboundMessage &item)
-        {
-            EnterCriticalSection(&lock_);
-            while (!head_ && !closed_)
-                SleepConditionVariableCS(&readable_, &lock_, INFINITE);
-            if (!head_)
-            {
-                LeaveCriticalSection(&lock_);
-                return false;
-            }
-            Entry *entry = head_;
-            item = entry->item;
-            head_ = entry->next;
-            if (!head_)
-                tail_ = nullptr;
-            delete entry;
-            --size_;
-            WakeConditionVariable(&writable_);
-            LeaveCriticalSection(&lock_);
-            return true;
-        }
-        void close()
-        {
-            EnterCriticalSection(&lock_);
-            closed_ = true;
-            WakeAllConditionVariable(&readable_);
-            WakeAllConditionVariable(&writable_);
-            LeaveCriticalSection(&lock_);
-        }
+        // Appends a copy of item, blocking while the queue is full.
+        // Returns false if the queue is closed or memory allocation fails.
+        bool push(const OutboundMessage &item);
+        // Removes the oldest item, blocking while the queue is empty.
+        // Returns false only when the queue is closed and fully drained.
+        bool pop(OutboundMessage &item);
+        // Rejects further pushes and wakes all blocked producers and consumers.
+        void close();
+        // Current number of queued messages.
+        size_t size();
     };
 } // namespace ikp

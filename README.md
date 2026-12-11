@@ -1,6 +1,6 @@
 # IKP Projekat 5 — Student 1
 
-Implementacija za C++17 / Windows prati dijagram `propagator_agregator_dizajn.png`
+Implementacija za C++17 / Windows prati dijagram dizajna (`propagator_agregator_dizajn_v*.png`)
 i odeljke 2.2–2.3 zajedničke dokumentacije.
 
 ## Kompajliranje i testiranje
@@ -28,15 +28,18 @@ Build folderi su isključeni iz Gita. Validacija je izvršena MinGW kompajlerom.
 
 * `ikp_common` — protokol sa eksplicitnom serijalizacijom, TCP operacije sa rokovima,
   učitavanje i validacija topologije.
-* `ikp_student1` — TP, TS, HashMap potomaka, izlazni FIFO i planiranje ruta.
+* `ikp_student1` — TP, TS, HashMap potomaka, izlazni FIFO (`outbound_queue.h/.cpp`) i
+  planiranje ruta. `connect_children` ponavlja povezivanje dok dete ne počne da sluša.
 * `data_source` — slanje upita i prikaz rezultata i statusa.
 * `student1_tests` — testovi struktura, rutiranja, TCP prenosa, izvršnog programa
   izvora i gašenja. Rekurzivni test šalje 10.000 upita kroz dva propagatora.
 
 Sve kolekcije su sopstvene implementacije. Sinhronizacija koristi Windows
 kritične sekcije, condition variables i Interlocked operacije.
-Šablonska HashMap i FIFO implementacija su u zaglavljima, a mreža, protokol,
-topologija, transport i rutiranje imaju odvojene `.h` i `.cpp` fajlove.
+Šablonska `HashMap<Key, Value, Hash>` je u zaglavlju jer je šablon. Ostale komponente
+(mreža, protokol, topologija, izlazni red, transport, rutiranje) imaju odvojene `.h` i
+`.cpp` fajlove, a javne metode su dokumentovane u zaglavljima. Zajednički kod je u
+biblioteci `ikp_common`, a deo Studenta 1 u `ikp_student1`.
 
 ## Pokretanje izvora
 
@@ -49,7 +52,8 @@ Kada kolegin agregator bude povezan i sluša na adresi korena:
 ```
 
 Argumenti su IPv4, port, opseg, cilj, vremenski presek, broj uzastopnih upita i
-opciono maksimalno čekanje odgovora u milisekundama. Presek je Unix vreme u
+opciono maksimalno čekanje odgovora u milisekundama. Izvor ispisuje i samostalne
+Update poruke koje stignu od korena (`update=<senderId> ...`). Presek je Unix vreme u
 sekundama, a 0 označava poslednje stanje. Za državu je cilj 0, za region je
 `regionId`, a za izborno mesto `nodeId`. Izlaznost se računa iz ukupnih brojeva
 upisanih i izašlih. Izvor prikazuje i status delimičnog ili neuspešnog rezultata.
@@ -66,7 +70,8 @@ thread pool sa tri radnika, aktivne upite, agregaciju i istoriju izlaznosti.
 Agregator kao kompletan izvršni program zavisi od tih komponenti.
 Testni adapteri simuliraju te komponente samo za proveru dela Studenta 1.
 
-Stablo se pokreće od listova ka korenu, pa izvor. Svaki čvor učitava istu
+Stablo se preporučeno pokreće od listova ka korenu, pa izvor. Roditelj pokrenut pre
+deteta ponavlja povezivanje do isteka roka `connect_children` (podrazumevano 30 s). Svaki čvor učitava istu
 topologiju. Aktivna topologija i veze su nepromenljive do gašenja procesa.
 Posle prekida veze aplikacija završava sesiju i ponovo se pokreće uz novu
 instancu transporta. Automatsko ponovno povezivanje nije deo ovog protokola.

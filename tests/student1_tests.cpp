@@ -142,9 +142,24 @@ static void protocol_tests()
     close_socket(server);
     puts("PASS protocol, TCP framing, truncation, deadlines");
 }
+struct PairKey
+{
+    uint32_t a, b;
+    bool operator==(const PairKey &other) const
+    {
+        return a == other.a && b == other.b;
+    }
+};
+struct PairHash
+{
+    size_t operator()(const PairKey &key) const
+    {
+        return Hasher<uint64_t>()((static_cast<uint64_t>(key.a) << 32) | key.b);
+    }
+};
 static void map_tests()
 {
-    HashMap<uint64_t> map;
+    HashMap<uint64_t, uint64_t> map;
     for (uint64_t i = 0; i < 10000; ++i)
         CHECK(map.insert(i, i * 3));
     CHECK(!map.insert(1, 5));
@@ -156,7 +171,14 @@ static void map_tests()
     map.clear();
     CHECK(map.size() == 0);
     CHECK(map.insert(UINT64_MAX, 9));
-    puts("PASS HashMap 10000 entries, rehash, erase, reuse");
+    // Generic key types: 32-bit integer key and a struct key with a custom hash.
+    HashMap<uint32_t, Message> messages;
+    Message stored = query(42);
+    CHECK(messages.insert(7u, stored) && messages.find(7u)->request_id == 42 && !messages.find(8u));
+    HashMap<PairKey, int, PairHash> pairs;
+    CHECK(pairs.insert(PairKey{1, 2}, 12) && pairs.insert(PairKey{2, 1}, 21));
+    CHECK(*pairs.find(PairKey{1, 2}) == 12 && *pairs.find(PairKey{2, 1}) == 21 && !pairs.find(PairKey{1, 1}));
+    puts("PASS HashMap 10000 entries, rehash, erase, reuse, generic keys");
 }
 struct Producer
 {
@@ -473,6 +495,7 @@ static void source_test(const char *executable, bool invalid_result = false)
     else
     {
         CHECK(strstr(output, "turnout=37.5000%"));
+        CHECK(strstr(output, "update=1 status=0"));
         CHECK(strstr(output, "request=3 status=1"));
         CHECK(strstr(output, "Completed 3 queries"));
     }
@@ -566,8 +589,64 @@ static void transport_failure_tests()
     CHECK(boot_sink.pop(incoming));
     CHECK(incoming.message.request_id == 1);
     boot_transport.stop();
+    CHECK(!boot_transport.parent_closed()); // Local stop is not a parent failure.
     close_socket(source);
     puts("PASS parent identity, TS failure, partial-frame shutdown, bootstrap and single-session lifecycle");
+}
+struct LateListener
+{
+    uint16_t port;
+    SOCKET accepted = INVALID_SOCKET;
+};
+static DWORD WINAPI listen_late(void *context)
+{
+    LateListener &task = *static_cast<LateListener *>(context);
+    Sleep(500);
+    SOCKET listener = listen_tcp("127.0.0.1", task.port);
+    if (listener == INVALID_SOCKET)
+        return 0;
+    task.accepted = accept_tcp(listener, 10000);
+    close_socket(listener);
+    return 0;
+}
+// The parent is started before its child listens: connect_children must retry.
+static void connect_retry_test()
+{
+    SOCKET parent_reservation = listen_tcp("127.0.0.1", 0);
+    SOCKET child_reservation = listen_tcp("127.0.0.1", 0);
+    CHECK(parent_reservation != INVALID_SOCKET && child_reservation != INVALID_SOCKET);
+    LateListener late{port_of(child_reservation)};
+    char path[MAX_PATH];
+    temp_path(path);
+    FILE *file = fopen(path, "w");
+    CHECK(file);
+    fprintf(file, "1 0 0 agr 127.0.0.1 %u\n101 1 1 station 127.0.0.1 %u\n", port_of(parent_reservation),
+            late.port);
+    fclose(file);
+    close_socket(parent_reservation);
+    close_socket(child_reservation);
+    Topology topology;
+    char error[256];
+    CHECK(topology.load(path, error, sizeof(error)));
+    CHECK(DeleteFileA(path));
+    HANDLE thread = CreateThread(nullptr, 0, listen_late, &late, 0, nullptr);
+    CHECK(thread);
+    TestSink sink;
+    Transport transport(topology, 1, sink);
+    ULONGLONG start = GetTickCount64();
+    CHECK(transport.connect_children(10000));
+    CHECK(GetTickCount64() - start >= 400 && transport.child(101));
+    CHECK(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
+    CloseHandle(thread);
+    CHECK(late.accepted != INVALID_SOCKET);
+    close_socket(late.accepted);
+    // Nobody listens: the shared deadline must end the retries.
+    TestSink lonely_sink;
+    Transport lonely(topology, 1, lonely_sink);
+    start = GetTickCount64();
+    CHECK(!lonely.connect_children(300));
+    CHECK(GetTickCount64() - start < 3000 && !lonely.child(101));
+    puts("PASS connect_children retries a late child and respects its deadline");
 }
 int main(int argc, char **argv)
 {
@@ -580,6 +659,7 @@ int main(int argc, char **argv)
     topology_tests(argv[1]);
     invalid_topology_tests();
     transport_failure_tests();
+    connect_retry_test();
     network_tree_test(10000);
     source_test(argv[2]);
     source_test(argv[2], true);

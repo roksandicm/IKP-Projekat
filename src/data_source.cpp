@@ -4,6 +4,16 @@
 #include <stdlib.h>
 #include <string.h>
 using namespace ikp;
+// Turnout in percent is computed only here, from the aggregated voter counts.
+static void print_turnout(const char *label, uint64_t id, const Message &m)
+{
+    double turnout =
+        m.registered ? 100.0 * static_cast<double>(m.voted) / static_cast<double>(m.registered) : 0.0;
+    printf("%s=%llu status=%u registered=%llu voted=%llu turnout=%.4f%%\n", label,
+           static_cast<unsigned long long>(id), static_cast<unsigned>(m.status),
+           static_cast<unsigned long long>(m.registered), static_cast<unsigned long long>(m.voted), turnout);
+}
+// Parses a non-negative decimal number; rejects signs, spaces and overflow.
 static bool parse(const char *text, uint64_t &value)
 {
     if (!text || !*text || *text == '-' || *text == '+')
@@ -79,7 +89,11 @@ int main(int argc, char **argv)
             if (!remaining || !receive_message(socket, result, remaining))
                 break;
             if (result.type == MessageType::Update)
+            {
+                // Unsolicited state pushed up the tree: display it, keep waiting for the result.
+                print_turnout("update", result.sender_id, result);
                 continue;
+            }
             if (result.type != MessageType::Result || result.request_id != query.request_id ||
                 result.scope != query.scope || result.target_id != query.target_id ||
                 result.cutoff != query.cutoff)
@@ -94,13 +108,7 @@ int main(int argc, char **argv)
             close_socket(socket);
             return 1;
         }
-        double turnout = result.registered ? 100.0 * static_cast<double>(result.voted) /
-                                                 static_cast<double>(result.registered)
-                                           : 0.0;
-        printf("request=%llu status=%u registered=%llu voted=%llu turnout=%.4f%%\n",
-               static_cast<unsigned long long>(i), static_cast<unsigned>(result.status),
-               static_cast<unsigned long long>(result.registered),
-               static_cast<unsigned long long>(result.voted), turnout);
+        print_turnout("request", i, result);
     }
     fprintf(stderr, "Completed %llu queries in %llu ms.\n", static_cast<unsigned long long>(count),
             static_cast<unsigned long long>(GetTickCount64() - start));

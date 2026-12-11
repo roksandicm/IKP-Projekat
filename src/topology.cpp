@@ -110,7 +110,7 @@ namespace ikp
     {
         unsigned roots = 0;
         bool ok = nodes_.size() > 0;
-        nodes_.for_each([&](uint64_t, const NodeConfig &node)
+        nodes_.for_each([&](uint32_t, const NodeConfig &node)
                         {
         if (!node.parent_id)
         {
@@ -134,7 +134,7 @@ namespace ikp
         }
         if (!current || depth > size())
             ok = false;
-        nodes_.for_each([&](uint64_t, const NodeConfig &other) {
+        nodes_.for_each([&](uint32_t, const NodeConfig &other) {
             if (other.id != node.id && other.port == node.port && !strcmp(other.host, node.host))
                 ok = false;
         }); });
@@ -166,7 +166,7 @@ namespace ikp
             return target && target->kind == NodeKind::Station && descendant(target->id, child);
         }
         bool selected = false;
-        nodes_.for_each([&](uint64_t, const NodeConfig &target)
+        nodes_.for_each([&](uint32_t, const NodeConfig &target)
                         {
         if (target.region_id == query.target_id &&
             (descendant(target.id, child) || descendant(child, target.id)))

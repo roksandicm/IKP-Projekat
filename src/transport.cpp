@@ -1,6 +1,8 @@
 #include "ikp/transport.h"
 namespace ikp
 {
+    // Pause between connection attempts to a child that is not listening yet.
+    static const DWORD ConnectRetryMs = 100;
     Transport::Transport(const Topology &topology, uint32_t node_id, InboundSink &inbound, size_t limit)
         : topology_(topology), node_id_(node_id), inbound_(inbound), outgoing_(limit)
     {
@@ -9,7 +11,7 @@ namespace ikp
     {
         stop();
         close_socket(parent_);
-        children_.for_each([](uint64_t, const ChildConnection &child)
+        children_.for_each([](uint32_t, const ChildConnection &child)
                            {
         SOCKET socket = child.socket;
         close_socket(socket); });
@@ -21,14 +23,29 @@ namespace ikp
         const NodeConfig *self = topology_.find(node_id_);
         if (!self || self->kind != NodeKind::Aggregator)
             return false;
+        // One deadline for all children. A child that is not listening yet is retried,
+        // so the tree may be started in any order within the timeout.
+        const ULONGLONG deadline = GetTickCount64() + timeout_ms;
         bool ok = true;
-        topology_.for_each([&](uint64_t, const NodeConfig &node)
+        topology_.for_each([&](uint32_t, const NodeConfig &node)
                            {
         if (!ok || node.parent_id != node_id_)
             return;
         ChildConnection child;
         child.config = node;
-        child.socket = connect_tcp(node.host, node.port, timeout_ms);
+        for (;;)
+        {
+            ULONGLONG now = GetTickCount64();
+            if (now >= deadline)
+                break;
+            // Each attempt may use the whole remaining time. Windows retransmits a refused SYN,
+            // so a short per-attempt timeout could abandon a connection the child has just
+            // accepted as its only parent, leaving the child unusable.
+            child.socket = connect_tcp(node.host, node.port, static_cast<DWORD>(deadline - now));
+            if (child.socket != INVALID_SOCKET)
+                break;
+            Sleep(ConnectRetryMs);
+        }
         if (child.socket == INVALID_SOCKET)
         {
             ok = false;
@@ -41,7 +58,7 @@ namespace ikp
         } });
         if (!ok)
         {
-            children_.for_each([](uint64_t, const ChildConnection &child)
+            children_.for_each([](uint32_t, const ChildConnection &child)
                                {
             SOCKET socket = child.socket;
             close_socket(socket); });
@@ -74,7 +91,7 @@ namespace ikp
         if (!self || self->kind != NodeKind::Aggregator)
             return false;
         size_t expected = 0;
-        topology_.for_each([&](uint64_t, const NodeConfig &node)
+        topology_.for_each([&](uint32_t, const NodeConfig &node)
                            {
         if (node.parent_id == node_id_)
             ++expected; });
@@ -131,7 +148,9 @@ namespace ikp
             if (!inbound_.push(ReceivedMessage{message, Origin::Parent, expected}))
                 break;
         }
-        InterlockedExchange(&parent_closed_, 1);
+        // A local stop() is not a parent failure.
+        if (!InterlockedCompareExchange(&stopping_, 0, 0))
+            InterlockedExchange(&parent_closed_, 1);
     }
     void Transport::send_loop()
     {
@@ -188,7 +207,7 @@ namespace ikp
         }
         if (parent_ != INVALID_SOCKET)
             shutdown(parent_, SD_BOTH);
-        children_.for_each([](uint64_t, const ChildConnection &child)
+        children_.for_each([](uint32_t, const ChildConnection &child)
                            { shutdown(child.socket, SD_BOTH); });
     }
 } // namespace ikp
