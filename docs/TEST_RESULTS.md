@@ -1,46 +1,74 @@
-# Rezultati testiranja dela Studenta 1
+### Funkcionalni testovi
 
-Datum testiranja je 11. decembar 2026. Okruženje je Windows x64, MinGW-w64
-GCC 14.1.0, C++17, Ninja i Debug konfiguracija. Build je prošao uz uključene
-`-Wall -Wextra -Wpedantic`, bez upozorenja.
+Mreža: 3 izborna mesta (101: 1000, 102: 2000, 201: 3000 upisanih) i 4 agregatora,
+pokretanje skriptom `scripts/run_test.ps1`. Svaka stanica objavi 50 izmena (pauza 1 ms).
 
-Komande za ponavljanje su u README-u. Završni CTest prolaz trajao je 3,45 s.
-Vremena zavise od računara, antivirusnog softvera i trenutnog opterećenja.
+| Upit | Očekivano | Dobijeno |
+| --- | --- | --- |
+| `country 0 0 5`, tri uzastopna pokretanja | 6000 upisanih, 150 izašlih, Ok | Prošao u sva tri pokretanja (0, 15 i 15 ms za 5 upita) |
+| `region 10 0 3` (stanice 101 i 102) | 3000 / 100 | 3000 / 100, Ok |
+| `region 20 0 3` (stanica 201) | 3000 / 50 | 3000 / 50, Ok |
+| `station 101 0 3` | 1000 / 50 | 1000 / 50, Ok |
+| `station 999 0 3` (nepostojeći cilj) | NotFound | status 2, 0 / 0 |
 
-| Provera | Rezultat |
+### Istorijski presek (`cutoff`)
+
+Stanice objavljuju 300 izmena sa pauzom 50 ms, a upit se šalje oko 7 s posle starta.
+Svaki red je zasebno pokretanje, pa se vrednosti mogu poređati samo po redosledu.
+
+| Upit | Dobijeno |
 | --- | --- |
-| HashMap, 10.000 ključeva, rehash, duplikati, erase i ponovna upotreba | Prošao |
-| HashMap sa 32-bitnim i strukturnim ključem (sopstveni hash) | Prošao |
-| Big-endian kodiranje i 64-bitne granične vrednosti | Prošao |
-| Nepoznata verzija, neispravni brojevi birača | Prošao |
-| Podeljen TCP okvir, uzastopni okviri, prekinut okvir i rok prijema | Prošao |
-| FIFO sa četiri konkurentna proizvođača i 10.000 poruka | Prošao, svi ID-jevi primljeni jednom, redosled svakog proizvođača očuvan |
-| Buđenje blokiranog proizvođača i potrošača pri close | Prošao |
-| Država, region, podregion, izborno mesto i nepostojeći cilj | Prošao |
-| Ciklusi, nepostojeći roditelj, više korena, dupli ID/endpoint, loš port, rezervisan ID | Prošao |
-| Provera identiteta roditelja, greška TS slanja i start iz konfiguracije | Prošao |
-| Gašenje pri nepotpunom okviru i blokiranom prijemnom baferu | Prošao |
-| Roditelj pokrenut pre deteta: ponovni pokušaji povezivanja i poštovanje roka | Prošao, 30/30 ponovljenih pokretanja |
-| `parent_closed()` ostaje false posle lokalnog `stop()` | Prošao |
-| 10.000 uzastopnih upita kroz dva propagatora i kontrolisano izborno mesto | Prošao, 1.219 ms |
-| Prosleđivanje samostalnog Update kroz TS | Prošao |
-| Data Source kao zaseban proces, tri upita, prikaz 37,5000% i ispis Update poruka | Prošao |
-| Data Source prikazuje Partial i odbija nepodudarajući requestId | Prošao |
-| Pet ponovljenih kreiranja i gašenja stabla | Prošao, procesni handle count 77 pre i 77 posle |
+| `country 0 <start+6 s> 1` | Ok, 6000 / 351 |
+| `country 0 0 1` (poslednje stanje) | Ok, 6000 / 609 |
+| `country 0 <start-100 s> 1` (pre prve objave) | Ok, 0 / 0 |
+| `station 101 <start+6 s> 1` | Ok, 1000 / 93 |
 
-U rekurzivnom testu stvarni TP i TS rade u svojim nitima i prenose poruke
-preko lokalnih TCP veza. Testna obrada zamenjuje TC, TOZ, pool i agregaciju
-Studenta 2. Svaki upit proverava ID, cilj, presek i očekivane brojeve birača.
-Testno izborno mesto vraća 1.000 upisanih i `requestId % 1001` izašlih.
-Upiti naizmenično ciljaju region, izborno mesto i državu.
+Raniji presek vraća manji broj izašlih od poslednjeg stanja, a presek pre prve objave
+vraća prazan rezultat (0 / 0).
 
-Ovaj rezultat meri deo Studenta 1 sa kontrolisanim odgovorima. Potrebno je
-ponoviti funkcionalne testove i test ~10.000 objavljenih podataka kada bude
-povezan kompletan deo Studenta 2, uključujući agregaciju više različitih
-potomaka, istorijske preseke i timeout aktivnih upita.
+### Tajmaut i delimičan odgovor
 
-Pre konačne odbrane ostaju dogovorena dva stress testa sa asistentom,
-VS Profiler, UMDH izveštaj, Performance Counters i PerfView/WinDbg.
-Stabilan handle count u ovom kratkom testu predstavlja proveru životnog
-ciklusa resursa. UMDH i analiza curenja memorije celog sistema tek slede.
-Visual Studio/MSVC build još nije izvršen u ovom okruženju.
+Posle gašenja procesa stanice 102 tri upita za državu vraćaju `status=1` (Partial),
+4000 upisanih i 100 izašlih (stanice 101 i 201). Tri upita traju 6062 ms, oko 2 s po
+upitu, što je rok čvora 10 (2 nivoa x 1000 ms). Izvorni rok od 10 s ne ističe.
+
+### Veliko opterećenje
+
+Potpun izlaz testa sa 10.000 upita i 10.000 objava po stanici (svih 10.000 odgovora)
+nalazi se u `docs/test_veliki_update.txt`.
+
+| Test | Rezultat |
+| --- | --- |
+| 10.000 upita za državu, bez objava | Prošao, 10.000 / 10.000 odgovora (Ok, 6000), 4344 i 4422 ms u dve serije |
+| 10.000 upita + 10.000 objava po stanici (30.000 ukupno) | Prošao, svi odgovori Ok, 6000 / 6000 (100%), 4516 ms, izvor primi 1 objedinjeni Update |
+| 10.000 upita + 300 objava po stanici (pauza 50 ms) | Prošao, 10.000 x Ok, izašli rastu 264 do 525, stiglo 44 Update poruke (262 do 520), 5047 ms |
+
+### Nalaz testiranja: zagušenje pri velikom broju objava
+
+Prva verzija agregatora je svaki Update prosleđivala dalje. Test sa 10.000 objava po stanici
+nije završio ni posle 5 minuta. Merenje: broj Update poruka na izvoru stao je oko 2300,
+upiti su vraćali `status=3` (Failed), a na kraju je od 7 procesa bio živ samo 1.
+Zaključak (iz merenja, tačan ciklus čekanja nije instrumentisan): redovi i prijemni bafer su
+se punili, radnici su ostajali blokirani na slanju, a posle isteka roka od 3 s veze su se
+prekidale i mreža se rušila kaskadno.
+
+Ispravka: agregator pamti poslednje stanje svakog deteta i najviše svakih 100 ms šalje
+jedan Update sa zbirom (`handle_update` / `flush_update`). Radnici više ne blokiraju na
+Update porukama. Posle ispravke isti test završava za oko 4,5 s sa svim odgovorima tačnim.
+Update poruke su kumulativna stanja, pa je spajanje (poslednje stanje pobeđuje) ispravno.
+
+### Poznata ograničenja
+
+* Pri prvom pokretanju `country 0 0 5` jednom je viđen Partial (5000 upisanih, oko 10 s).
+  Nije se ponovio u kasnijim pokretanjima. Uzrok nije potvrđen (verovatno zaostali procesi
+  iz prethodnih ručnih pokretanja na istim portovima).
+* Update poruke ne nose identitet stanice: svaki skok upisuje svoj senderId, pa izvor
+  ispisuje `update=1` (koren).
+* Presek koristi Unix sekunde. Izmene u istoj sekundi dele isti presek.
+* `Transport` ne podržava stanice (`start` zahteva agregator), pa je `data_destination`
+  samostalan program.
+* Jedan TS i jedan ograničen prijemni bafer služe oba smera. Izvor šalje upite jedan po
+  jedan, pa veliki broj istovremenih upita nije testiran.
+
+Preostalo pre odbrane: dva stress testa sa asistentom, VS Profiler, UMDH, Performance
+Counters i PerfView/WinDbg, kao i MSVC build.

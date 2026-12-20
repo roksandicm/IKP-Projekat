@@ -1,7 +1,9 @@
-# Predlog zajedničkih interfejsa za Studenta 2
+# Zajednički interfejsi Studenta 1 i Studenta 2
 
-Ovaj ugovor proizlazi iz odeljaka 2.2 i 2.3 projektne dokumentacije. Kolega još
-nema implementaciju. Njegova potvrda kompatibilnosti ostaje za integraciju.
+Ovaj ugovor proizlazi iz odeljaka 2.2 i 2.3 projektne dokumentacije. Deo Studenta 2
+je implementiran prema ovom ugovoru i proveren u integraciji sa delom Studenta 1
+(vidi `docs/TEST_RESULTS.md`). Odstupanja od prvobitnog predloga navedena su u
+odeljku "Dopune iz implementacije" na kraju.
 
 ## Vlasništvo i tok
 
@@ -25,7 +27,8 @@ nema implementaciju. Njegova potvrda kompatibilnosti ostaje za integraciju.
    od `count()`, radnik mora završiti upit kao Failed/Partial ili sprovesti timeout.
    Nula odabranih potomaka za nepostojeći cilj znači Result sa statusom NotFound.
 8. Rezultat se priprema kao Message i šalje preko `enqueue_parent`. Samostalno
-   ažuriranje šalje se istom metodom kao Update sa requestId 0.
+   ažuriranje šalje se istom metodom kao Update sa requestId 0. Update koji agregator
+   šalje roditelju objedinjuje stanja njegove dece (vidi "Dopune iz implementacije").
    Samo TS radi mrežno slanje, za sve potomke i roditelja.
 
 `enqueue_*` potvrđuje prijem u red. Stvarni neuspeh slanja povećava `failures()`
@@ -82,7 +85,8 @@ voted <= registered. Za prazan rezultat obe vrednosti su 0.
 Agregacija prihvata samo očekivane pošiljaoce, sprečava duplikate odgovora,
 proverava scope/target/cutoff, proverava prelivanje zbirova i propagira status
 Partial/Failed. Sume se računaju sabiranjem brojeva birača. Procenat računa izvor.
-Istorijski presek i izbor poslednjeg stanja pre tog vremena pripadaju Studenta 2.
+Istorijski presek i izbor poslednjeg stanja pre tog vremena radi izborno mesto
+(`data_destination`).
 
 ## Topologija i rutiranje
 
@@ -100,5 +104,35 @@ podregione. Isti algoritam se izvršava na svakom nivou stabla.
 RegionId je identifikator oblasti, a nodeId identifikator čvora i izbornog mesta.
 ID-jevi iz primera su predlog konfiguracije i mogu se menjati.
 
-Za veliki broj dece TC treba koristiti WSAPoll ili drugi mehanizam koji ne
-ograničava broj soketa na FD_SETSIZE. TP nadgleda samo jedan roditeljski soket.
+Za veliki broj dece TC koristi WSAPoll, pa broj soketa nije ograničen na FD_SETSIZE.
+TP nadgleda samo jedan roditeljski soket.
+
+## Dopune iz implementacije
+
+1. **Izborno mesto je samostalan program** (`data_destination`). `Transport::start` i
+   `connect_children` prihvataju samo čvorove tipa `agr`, pa izborno mesto koristi
+   funkcije iz `network.h` direktno: sluša na svom portu, prihvata roditelja, čita
+   Query i šalje Result i Update.
+2. **Rok aktivnog upita** je `per_level_ms x visina podstabla`. Podrazumevano je
+   `per_level_ms` 1000 (treći argument programa `aggregator`). Visina izbornog mesta je 0,
+   a agregatora sa samo izbornim mestima 1. Rok roditelja je tako uvek veći od roka deteta,
+   a rok izvora (10 s) veći od roka korena.
+3. **Pravilo statusa pri agregaciji.** Svi odgovori Ok daju Ok. Svi NotFound daju NotFound.
+   Partial ili Failed odgovor, istek roka ili prelivanje zbira daju Partial ako postoje
+   neki podaci, a inače Failed. Odgovor NotFound ne doprinosi zbiru.
+4. **Update se objedinjuje.** Agregator pamti poslednje (kumulativno) stanje svakog deteta
+   i najviše jednom u 100 ms šalje jedan Update sa zbirom tih stanja (Country, target 0,
+   senderId je taj agregator, cutoff je najnovije vreme izmene). Razlog: prosleđivanje svakog
+   Update-a kroz ograničene redove i deljeni prijemni bafer pri velikom broju objava
+   (30.000) dovelo je do zagušenja i pada mreže (opis u `docs/TEST_RESULTS.md`).
+5. **Odgovor izbornog mesta.** Bira poslednje stanje sa `vreme <= cutoff` (cutoff 0 je
+   poslednje stanje). Ako takvog stanja nema, vraća Ok sa 0 / 0. Upit za izborno mesto
+   sa tuđim ID-jem vraća NotFound. Samostalni Update ima requestId 0, Country, target 0
+   i cutoff jednak vremenu izmene.
+6. **Gašenje je kaskadno.** Kad roditelj zatvori vezu (`parent_closed()`), čvor se gasi
+   i zatvara veze sa decom. Zato se mreža pokreće ponovo posle svake sesije izvora.
+7. **Veza deteta koja otkaže** izbacuje se iz skupa koji TC proverava. Upiti koji su čekali
+   to dete završavaju se istekom roka (Partial ili Failed).
+8. **Ograničenja.** Update poruke ne nose identitet izbornog mesta (svaki skok upisuje
+   svoj senderId). Presek je u sekundama. Jedan TS i jedan ograničen prijemni bafer služe
+   oba smera, pa veliki broj istovremenih upita nije testiran (izvor šalje jedan po jedan).

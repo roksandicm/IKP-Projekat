@@ -13,19 +13,35 @@ if(MSVC)
     # Classic CRT functions (fopen, strtok, strcpy) are used deliberately with explicit bounds checks.
     target_compile_definitions(ikp_common PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
+
+# ---- Student 1 ----
 add_library(ikp_student1 src/outbound_queue.cpp src/transport.cpp src/routing.cpp)
 target_link_libraries(ikp_student1 PUBLIC ikp_common)
 add_executable(data_source src/data_source.cpp)
 target_link_libraries(data_source PRIVATE ikp_common)
 add_executable(student1_tests tests/student1_tests.cpp)
 target_link_libraries(student1_tests PRIVATE ikp_student1)
-foreach(target ikp_common ikp_student1 data_source student1_tests)
+
+# ---- Student 2 ----
+add_library(ikp_student2 src/thread_pool.cpp src/query_table.cpp src/aggregator_node.cpp)
+target_link_libraries(ikp_student2 PUBLIC ikp_student1)
+add_executable(aggregator src/aggregator.cpp)
+target_link_libraries(aggregator PRIVATE ikp_student2)
+add_executable(data_destination src/data_destination.cpp)
+target_link_libraries(data_destination PRIVATE ikp_common)
+add_executable(student2_tests tests/student2_tests.cpp)
+target_link_libraries(student2_tests PRIVATE ikp_student2)
+
+foreach(target ikp_common ikp_student1 ikp_student2 data_source data_destination aggregator student1_tests student2_tests)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive-)
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 endforeach()
+
 enable_testing()
 add_test(NAME student1 COMMAND student1_tests "${CMAKE_CURRENT_SOURCE_DIR}/config/example.topology" "$<TARGET_FILE:data_source>")
 set_tests_properties(student1 PROPERTIES TIMEOUT 120)
+add_test(NAME student2 COMMAND student2_tests "${CMAKE_CURRENT_SOURCE_DIR}/config/example.topology")
+set_tests_properties(student2 PROPERTIES TIMEOUT 120)
