@@ -1,4 +1,5 @@
 # Starts the whole network (3 stations + 4 aggregators), runs data_source once, prints a summary.
+# "once" makes the root stop after that source, which stops the whole network.
 # Example: .\scripts\run_test.ps1 -Query "region 10 0 5"
 param(
     [string]$Query = "country 0 0 5",   # arguments after host and port of data_source
@@ -18,7 +19,7 @@ foreach ($id in $stations.Keys) {
     Start-Process .\build\data_destination.exe "$topology $id $($stations[$id]) $Interval $Updates" -WindowStyle Minimized
 }
 foreach ($id in 11, 10, 20, 1) {
-    Start-Process .\build\aggregator.exe "$topology $id" -WindowStyle Minimized
+    Start-Process .\build\aggregator.exe "$topology $id 1000 once" -WindowStyle Minimized
 }
 Start-Sleep 5
 

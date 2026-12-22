@@ -1,7 +1,6 @@
 #include "ikp/topology.h"
-#include <errno.h>
+#include "ikp/console.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <ws2tcpip.h>
 namespace ikp
@@ -14,17 +13,10 @@ namespace ikp
     }
     static bool number(const char *text, uint32_t &value)
     {
-        if (!text || !*text || *text == '-' || *text == '+')
+        uint64_t parsed = 0;
+        if (!parse_number(text, UINT32_MAX, parsed))
             return false;
-        for (const char *digit = text; *digit; ++digit)
-            if (*digit < '0' || *digit > '9')
-                return false;
-        char *end = nullptr;
-        errno = 0;
-        unsigned long long n = strtoull(text, &end, 10);
-        if (errno || *end || n > UINT32_MAX)
-            return false;
-        value = static_cast<uint32_t>(n);
+        value = static_cast<uint32_t>(parsed);
         return true;
     }
     bool Topology::load(const char *path, char *error, size_t error_size)

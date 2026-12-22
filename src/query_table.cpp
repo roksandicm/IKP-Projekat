@@ -24,6 +24,38 @@ namespace ikp
             delete[] child_ids;
             delete[] answered;
         }
+        // Index of a child that still owes an answer, or expected if there is none.
+        size_t waiting_index(uint32_t child_id) const
+        {
+            for (size_t i = 0; i < expected; ++i)
+                if (child_ids[i] == child_id)
+                    return answered[i] ? expected : i;
+            return expected;
+        }
+        // Records the answer of one child. Returns true when all children have answered.
+        bool add_answer(size_t index, Status status, uint64_t child_registered, uint64_t child_voted)
+        {
+            answered[index] = true;
+            ++answered_count;
+            if (status == Status::Failed)
+                ++bad_count;
+            else if (status != Status::NotFound) // NotFound contributes nothing
+            {
+                if (UINT64_MAX - registered < child_registered || UINT64_MAX - voted < child_voted)
+                    ++bad_count; // overflow: do not add
+                else
+                {
+                    registered += child_registered;
+                    voted += child_voted;
+                    ++data_count;
+                    if (status == Status::Ok)
+                        ++ok_count;
+                    else
+                        ++bad_count;
+                }
+            }
+            return answered_count == expected;
+        }
     };
 
     QueryTable::QueryTable(uint32_t self_id) : self_id_(self_id)
@@ -96,54 +128,57 @@ namespace ikp
         if (slot)
         {
             ActiveQuery *q = *slot;
-            size_t index = q->expected;
-            for (size_t i = 0; i < q->expected; ++i)
-                if (q->child_ids[i] == child_id)
-                {
-                    index = i;
-                    break;
-                }
-            if (index < q->expected && !q->answered[index] && r.scope == q->query.scope &&
-                r.target_id == q->query.target_id && r.cutoff == q->query.cutoff)
+            const size_t index = q->waiting_index(child_id);
+            if (index < q->expected && r.scope == q->query.scope && r.target_id == q->query.target_id &&
+                r.cutoff == q->query.cutoff)
             {
-                q->answered[index] = true;
-                ++q->answered_count;
-                switch (r.status)
-                {
-                case Status::Ok:
-                case Status::Partial:
-                    if (UINT64_MAX - q->registered < r.registered || UINT64_MAX - q->voted < r.voted)
-                        ++q->bad_count; // overflow: do not add
-                    else
-                    {
-                        q->registered += r.registered;
-                        q->voted += r.voted;
-                        ++q->data_count;
-                        if (r.status == Status::Ok)
-                            ++q->ok_count;
-                        else
-                            ++q->bad_count;
-                    }
-                    break;
-                case Status::NotFound:
-                    break; // target not below that child: contributes nothing
-                default:
-                    ++q->bad_count; // Failed
-                    break;
-                }
-                if (q->answered_count == q->expected)
+                outcome = Outcome::Pending;
+                if (q->add_answer(index, r.status, r.registered, r.voted))
                 {
                     final_message = build(*q, true);
                     map_.erase(r.request_id);
                     delete q;
                     outcome = Outcome::Completed;
                 }
-                else
-                    outcome = Outcome::Pending;
             }
         }
         LeaveCriticalSection(&lock_);
         return outcome;
+    }
+
+    void QueryTable::mark_lost(uint32_t child_id)
+    {
+        EnterCriticalSection(&lock_);
+        lost_.insert(child_id, true);
+        LeaveCriticalSection(&lock_);
+    }
+
+    bool QueryTable::is_lost(uint32_t child_id)
+    {
+        EnterCriticalSection(&lock_);
+        const bool lost = lost_.find(child_id) != nullptr;
+        LeaveCriticalSection(&lock_);
+        return lost;
+    }
+
+    size_t QueryTable::fail_child(uint32_t child_id, Message *out, size_t max)
+    {
+        size_t n = 0;
+        EnterCriticalSection(&lock_);
+        map_.for_each([&](uint64_t, ActiveQuery *q)
+                      {
+            const size_t index = q->waiting_index(child_id);
+            if (n < max && index < q->expected && q->add_answer(index, Status::Failed, 0, 0))
+                out[n++] = build(*q, true); });
+        // The map must not change during for_each, so completed queries are removed here.
+        for (size_t i = 0; i < n; ++i)
+        {
+            ActiveQuery **slot = map_.find(out[i].request_id);
+            delete *slot;
+            map_.erase(out[i].request_id);
+        }
+        LeaveCriticalSection(&lock_);
+        return n;
     }
 
     bool QueryTable::fail(uint64_t request_id, Message &final_message)

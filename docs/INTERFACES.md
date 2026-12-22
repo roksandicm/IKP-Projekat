@@ -9,7 +9,8 @@ odeljku "Dopune iz implementacije" na kraju.
 
 1. Aplikacija napravi `Winsock`, učita `Topology`, napravi prijemni bafer koji
    implementira `InboundSink`, pa `Transport(topology, nodeId, buffer)`.
-2. Pozove `connect_children()` pa `accept_and_start()`. Listovi prethodno moraju
+2. Pozove `connect_children()` pa `accept_and_start()`, a koren koji opslužuje više izvora
+   `listen_and_start()`. Listovi prethodno moraju
    slušati na svojim portovima. Moguće je i `start(parentSocket)` za već prihvaćenu
    vezu. Start preuzima soket samo pri uspehu. Transport poseduje sve svoje sokete.
 3. TP proverava okvir, tip i ID roditelja, pa poziva `InboundSink::push`.
@@ -49,7 +50,7 @@ uz rok od 3 sekunde po pokušaju slanja. Posle dreniranja gase se veze sa decom.
 Zatvaranje soket handle-ova odloženo je do destruktora radi bezbednog
 izlaska spoljnih niti. Više istovremenih poziva stop/destrukcije nije podržano.
 
-Transport je jedna sesija. Ponovni start iste instance nije podržan.
+Unutrašnji čvor ima jednu roditeljsku sesiju, a koren sa `listen_and_start()` više uzastopnih. Ponovni start iste instance nije podržan.
 `Topology` i lista potomaka se ne menjaju dok rade niti. `HashMap<Key, Value, Hash>` je generička po
 ključu i vrednosti i nema zaključavanje. Deljene mape Studenta 2 zahtevaju spoljašnju sinhronizaciju.
 
@@ -72,8 +73,8 @@ TCP prenosi uzastopne okvire od 64 bajta. Sva polja su unsigned big-endian.
 | 56 | 4 | status, Ok=0 Partial=1 NotFound=2 Failed=3 |
 | 60 | 4 | reserved, mora 0 |
 
-Upiti i rezultati imaju nenulti requestId. ID je jedinstven u jednoj roditeljskoj
-sesiji i čuva se kroz sve nivoe. `senderId` se menja na svakom skoku. Izvor koristi
+Upiti i rezultati imaju nenulti requestId. ID je jedinstven i između uzastopnih
+izvora (kasniji izvor koristi veće ID-jeve) i čuva se kroz sve nivoe. `senderId` se menja na svakom skoku. Izvor koristi
 UINT32_MAX. Čvorovi koriste ID-jeve 1..UINT32_MAX-1. Query nosi nulte brojeve
 birača i status Ok. Result vraća isti scope, target i cutoff kao upit.
 Update koristi requestId 0 i status Ok. Za agregirano stanje celog podstabla
@@ -109,7 +110,7 @@ TP nadgleda samo jedan roditeljski soket.
 
 ## Dopune iz implementacije
 
-1. **Izborno mesto je samostalan program** (`data_destination`). `Transport::start` i
+1. **Izborno mesto je samostalan program** (`data_destination`, klasa `Station`). `Transport::start` i
    `connect_children` prihvataju samo čvorove tipa `agr`, pa izborno mesto koristi
    funkcije iz `network.h` direktno: sluša na svom portu, prihvata roditelja, čita
    Query i šalje Result i Update.
@@ -120,7 +121,9 @@ TP nadgleda samo jedan roditeljski soket.
 3. **Pravilo statusa pri agregaciji.** Svi odgovori Ok daju Ok. Svi NotFound daju NotFound.
    Partial ili Failed odgovor, istek roka ili prelivanje zbira daju Partial ako postoje
    neki podaci, a inače Failed. Odgovor NotFound ne doprinosi zbiru.
-4. **Update se objedinjuje.** Agregator pamti poslednje (kumulativno) stanje svakog deteta
+4. **Update se objedinjuje.** Agregator u HashMapi (`ChildStateTable`) pamti poslednje
+   (kumulativno) stanje svakog deteta. TOZ numeriše poruke po redosledu prijema, pa radnik
+   koji kasni ne može starijim stanjem da pregazi novije. Agregator
    i najviše jednom u 100 ms šalje jedan Update sa zbirom tih stanja (Country, target 0,
    senderId je taj agregator, cutoff je najnovije vreme izmene). Razlog: prosleđivanje svakog
    Update-a kroz ograničene redove i deljeni prijemni bafer pri velikom broju objava
@@ -130,9 +133,12 @@ TP nadgleda samo jedan roditeljski soket.
    sa tuđim ID-jem vraća NotFound. Samostalni Update ima requestId 0, Country, target 0
    i cutoff jednak vremenu izmene.
 6. **Gašenje je kaskadno.** Kad roditelj zatvori vezu (`parent_closed()`), čvor se gasi
-   i zatvara veze sa decom. Zato se mreža pokreće ponovo posle svake sesije izvora.
-7. **Veza deteta koja otkaže** izbacuje se iz skupa koji TC proverava. Upiti koji su čekali
-   to dete završavaju se istekom roka (Partial ili Failed).
+   i zatvara veze sa decom. Koren ne gasi mrežu kad izvor ode, već čeka sledeći izvor, osim
+   sa argumentom `once`. Zakasnele odgovore za prethodni izvor novi izvor preskače, jer
+   imaju manji requestId.
+7. **Veza deteta koja otkaže** izbacuje se iz skupa koji TC proverava, a dete se odmah
+   računa kao Failed u aktivnim i budućim upitima (Partial ili Failed bez čekanja roka).
+   Rok važi za dete koje je povezano, ali ne odgovara.
 8. **Ograničenja.** Update poruke ne nose identitet izbornog mesta (svaki skok upisuje
    svoj senderId). Presek je u sekundama. Jedan TS i jedan ograničen prijemni bafer služe
-   oba smera, pa veliki broj istovremenih upita nije testiran (izvor šalje jedan po jedan).
+   oba smera. Testirano je 200 istovremenih upita, ali ne i hiljade.

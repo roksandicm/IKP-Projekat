@@ -5,6 +5,7 @@ namespace ikp
 {
     namespace
     {
+        // Number of levels below the node; 0 for a node without children.
         uint32_t height(const Topology &topology, uint32_t id)
         {
             uint32_t h = 0;
@@ -33,34 +34,19 @@ namespace ikp
         : topology_(topology), id_(node_id), timeout_ms_(per_level_ms * height(topology, node_id)),
           transport_(topology, node_id, buffer_), table_(node_id), pool_(3)
     {
-        InitializeCriticalSection(&update_lock_);
-        size_t n = 0;
-        topology_.for_each([&](uint32_t, const NodeConfig &child)
-                           { if (child.parent_id == id_) ++n; });
-        child_state_ = new ChildState[n ? n : 1];
-        topology_.for_each([&](uint32_t, const NodeConfig &child)
-                           {
-            if (child.parent_id == id_ && child_count_ < n)
-            {
-                child_state_[child_count_].id = child.id;
-                child_state_[child_count_].registered = 0;
-                child_state_[child_count_].voted = 0;
-                ++child_count_;
-            } });
     }
 
     AggregatorNode::~AggregatorNode()
     {
         stop();
-        delete[] child_state_;
-        DeleteCriticalSection(&update_lock_);
     }
 
-    bool AggregatorNode::start()
+    bool AggregatorNode::start(bool keep_alive)
     {
         if (!transport_.connect_children())
             return false;
-        if (!transport_.accept_and_start())
+        const bool serve_many = keep_alive && id_ == topology_.root_id();
+        if (!(serve_many ? transport_.listen_and_start() : transport_.accept_and_start()))
             return false;
         if (!pool_.start())
             return false;
@@ -86,7 +72,6 @@ namespace ikp
     DWORD WINAPI AggregatorNode::toz_entry(void *c) { static_cast<AggregatorNode *>(c)->toz_loop(); return 0; }
     DWORD WINAPI AggregatorNode::watchdog_entry(void *c) { static_cast<AggregatorNode *>(c)->watchdog_loop(); return 0; }
 
-    // TC: receives Results/Updates from all children with one WSAPoll.
     void AggregatorNode::tc_loop()
     {
         size_t capacity = 0;
@@ -116,7 +101,7 @@ namespace ikp
         {
             if (n == 0)
             {
-                Sleep(100); // all children gone; queries finish through timeouts
+                Sleep(100); // all children are gone; workers answer queries by themselves
                 continue;
             }
             int ready = WSAPoll(fds, static_cast<ULONG>(n), 100);
@@ -152,7 +137,10 @@ namespace ikp
                 }
                 else
                 {
-                    // Dead/invalid child: drop it from the poll set (Transport owns the socket).
+                    // Dead/invalid child: drop it from the poll set. Transport owns the handle,
+                    // so the connection is only shut down here.
+                    shutdown(fds[i].fd, SD_BOTH);
+                    child_lost(ids[i]);
                     fds[i] = fds[n - 1];
                     ids[i] = ids[n - 1];
                     --n;
@@ -163,10 +151,10 @@ namespace ikp
         delete[] ids;
     }
 
-    // TOZ: takes messages from the buffer and hands each one to a pool worker.
     void AggregatorNode::toz_loop()
     {
         ReceivedMessage rm;
+        uint64_t sequence = 0;
         while (buffer_.pop(rm))
         {
             WorkItem *w = new (std::nothrow) WorkItem;
@@ -174,6 +162,7 @@ namespace ikp
                 continue;
             w->node = this;
             w->message = rm;
+            w->sequence = ++sequence;
             if (!pool_.submit(&AggregatorNode::job_entry, w))
                 delete w;
         }
@@ -182,19 +171,20 @@ namespace ikp
     void AggregatorNode::job_entry(void *context)
     {
         WorkItem *w = static_cast<WorkItem *>(context);
-        w->node->handle(w->message);
+        w->node->handle(*w);
         delete w;
     }
 
-    void AggregatorNode::handle(const ReceivedMessage &rm)
+    void AggregatorNode::handle(const WorkItem &item)
     {
+        const ReceivedMessage &rm = item.message;
         const Message &m = rm.message;
         if (rm.origin == Origin::Parent && m.type == MessageType::Query)
             handle_query(m);
         else if (rm.origin == Origin::Child && m.type == MessageType::Result)
             handle_result(m, rm.peer_id);
         else if (rm.origin == Origin::Child && m.type == MessageType::Update)
-            handle_update(m, rm.peer_id);
+            states_.store(rm.peer_id, item.sequence, m);
     }
 
     void AggregatorNode::reply(const Message &query, Status status)
@@ -234,7 +224,18 @@ namespace ikp
             Message done;
             if (table_.fail(query.request_id, done))
                 transport_.enqueue_parent(done);
+            return;
         }
+        // Checked after begin(): a child lost earlier is answered here, one lost later by TC.
+        for (size_t i = 0; i < plan.count(); ++i)
+            if (table_.is_lost(plan.child_id(i)))
+            {
+                Message failed = query;
+                failed.type = MessageType::Result;
+                failed.sender_id = plan.child_id(i);
+                failed.status = Status::Failed;
+                handle_result(failed, plan.child_id(i));
+            }
     }
 
     void AggregatorNode::handle_result(const Message &result, uint32_t child_id)
@@ -244,67 +245,28 @@ namespace ikp
             transport_.enqueue_parent(done);
     }
 
-    // Stores the child's latest cumulative state. Cheap and non-blocking.
-    void AggregatorNode::handle_update(const Message &update, uint32_t child_id)
+    void AggregatorNode::child_lost(uint32_t child_id)
     {
-        EnterCriticalSection(&update_lock_);
-        for (size_t i = 0; i < child_count_; ++i)
+        Message done[16];
+        size_t n;
+        table_.mark_lost(child_id);
+        do
         {
-            if (child_state_[i].id == child_id)
-            {
-                child_state_[i].registered = update.registered;
-                child_state_[i].voted = update.voted;
-                if (update.cutoff > last_cutoff_)
-                    last_cutoff_ = update.cutoff;
-                update_dirty_ = true;
-                break;
-            }
-        }
-        LeaveCriticalSection(&update_lock_);
+            n = table_.fail_child(child_id, done, 16);
+            for (size_t i = 0; i < n; ++i)
+                transport_.enqueue_parent(done[i]);
+        } while (n == 16);
     }
 
-    // Sends at most one Update per watchdog tick: the sum of the latest states of all children.
-    void AggregatorNode::flush_update()
-    {
-        Message u;
-        bool send = false;
-        EnterCriticalSection(&update_lock_);
-        if (update_dirty_)
-        {
-            uint64_t registered = 0, voted = 0;
-            for (size_t i = 0; i < child_count_; ++i)
-            {
-                if (UINT64_MAX - registered < child_state_[i].registered ||
-                    UINT64_MAX - voted < child_state_[i].voted)
-                    continue; // overflow: skip this child
-                registered += child_state_[i].registered;
-                voted += child_state_[i].voted;
-            }
-            u.type = MessageType::Update;
-            u.request_id = 0;
-            u.sender_id = id_;
-            u.scope = Scope::Country;
-            u.target_id = 0;
-            u.cutoff = last_cutoff_;
-            u.registered = registered;
-            u.voted = voted;
-            u.status = Status::Ok;
-            update_dirty_ = false;
-            send = true;
-        }
-        LeaveCriticalSection(&update_lock_);
-        if (send)
-            transport_.enqueue_parent(u);
-    }
-
-    // Finishes queries whose deadline passed (missing child answers) and flushes the coalesced Update.
     void AggregatorNode::watchdog_loop()
     {
         Message expired[64];
         while (!stopping_)
         {
             Sleep(100);
-            flush_update();
+            Message update;
+            if (states_.collect(id_, update))
+                transport_.enqueue_parent(update);
             size_t n = table_.collect_expired(GetTickCount64(), expired, 64);
             for (size_t i = 0; i < n; ++i)
                 transport_.enqueue_parent(expired[i]);

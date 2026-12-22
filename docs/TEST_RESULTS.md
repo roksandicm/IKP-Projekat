@@ -28,7 +28,7 @@ vraća prazan rezultat (0 / 0).
 
 ### Tajmaut i delimičan odgovor
 
-Posle gašenja procesa stanice 102 tri upita za državu vraćaju `status=1` (Partial),
+Merenje pre izmene od 22. decembra: posle gašenja procesa stanice 102 tri upita za državu vraćaju `status=1` (Partial),
 4000 upisanih i 100 izašlih (stanice 101 i 201). Tri upita traju 6062 ms, oko 2 s po
 upitu, što je rok čvora 10 (2 nivoa x 1000 ms). Izvorni rok od 10 s ne ističe.
 
@@ -57,6 +57,22 @@ jedan Update sa zbirom (`handle_update` / `flush_update`). Radnici više ne blok
 Update porukama. Posle ispravke isti test završava za oko 4,5 s sa svim odgovorima tačnim.
 Update poruke su kumulativna stanja, pa je spajanje (poslednje stanje pobeđuje) ispravno.
 
+### Provera posle izmena od 22. decembra 2026.
+
+Izmene: koren opslužuje više izvora, HashMapa poslednjih stanja, redosled Update poruka,
+trenutna obrada otkaza deteta i nova klasa `Station`. MinGW GCC 14.1.0, Debug.
+
+| Provera | Rezultat |
+| --- | --- |
+| `ctest` (`student1`, `student2`, `integration`) | Prošao, bez upozorenja pri build-u |
+| `integration` i `student2` ponovljeni 12 puta, `student1` 12 puta | Prošli svaki put |
+| 7 procesa, četiri izvora zaredom: država, region 10, stanica 201, pa 10.000 upita | Tačno; 10.000 upita za 3203 ms |
+| Ubijena stanica 102, pa 1.000 upita za državu | Svi odgovoreni za 296 ms ukupno, poslednji Partial 4000 / 100 (ranije oko 2 s po upitu) |
+| Ctrl+Break u korenu | Svi preostali procesi završili sa kodom 0 |
+| Nova mreža sa `once`: 8 malih i 4 velika pokretanja (8.000 upita + 9.000 objava) | Svi odgovori Ok, zbir u velikim tačan |
+| 200 istovremenih upita (`integration`) | Svaki dobio tačan odgovor |
+| Broj handle-ova posle tri ponovljena životna ciklusa stabla | 73 pre i 73 posle |
+
 ### Poznata ograničenja
 
 * Pri prvom pokretanju `country 0 0 5` jednom je viđen Partial (5000 upisanih, oko 10 s).
@@ -67,8 +83,8 @@ Update poruke su kumulativna stanja, pa je spajanje (poslednje stanje pobeđuje)
 * Presek koristi Unix sekunde. Izmene u istoj sekundi dele isti presek.
 * `Transport` ne podržava stanice (`start` zahteva agregator), pa je `data_destination`
   samostalan program.
-* Jedan TS i jedan ograničen prijemni bafer služe oba smera. Izvor šalje upite jedan po
-  jedan, pa veliki broj istovremenih upita nije testiran.
+* Jedan TS i jedan ograničen prijemni bafer služe oba smera. Testirano je 200 istovremenih
+  upita, ali ne i hiljade.
 
 Preostalo pre odbrane: dva stress testa sa asistentom, VS Profiler, UMDH, Performance
 Counters i PerfView/WinDbg, kao i MSVC build.

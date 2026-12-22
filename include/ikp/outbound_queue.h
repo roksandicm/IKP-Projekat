@@ -2,11 +2,13 @@
 #include "ikp/network.h"
 namespace ikp
 {
-    // One frame waiting for TS: destination socket and the message to encode.
+    // One frame waiting for TS: destination child socket and the message to encode.
+    // to_parent frames ignore socket: TS resolves the current parent when it sends.
     struct OutboundMessage
     {
         SOCKET socket = INVALID_SOCKET;
         Message message;
+        bool to_parent = false;
     };
 
     // Bounded, thread-safe FIFO implemented as a singly linked list (no STL).

@@ -1,6 +1,6 @@
 # IKP Projekat 5 — Propagator – agregator – izlaznost na izbore
 
-Implementacija za C++17 / Windows prati dijagram dizajna (`propagator_agregator_dizajn_v*.png`)
+Implementacija za C++17 / Windows prati dijagram dizajna ([docs/dizajn.png](docs/dizajn.png))
 i odeljke 2.2–2.3 zajedničke dokumentacije.
 
 ## Kompajliranje i testiranje
@@ -13,8 +13,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`ctest` pokreće dva testa (`student1` i `student2`). Očekivan ispis je
-`100% tests passed out of 2`.
+`ctest` pokreće tri testa (`student1`, `student2` i `integration`). Očekivan ispis je
+`100% tests passed, 0 tests failed out of 3`.
 
 Za Visual Studio 2022 sa instaliranim C++ alatima:
 
@@ -31,7 +31,8 @@ a Visual Studio/MSVC build nije proveren.
 ## Urađeni deo — Student 1
 
 * `ikp_common` — protokol sa eksplicitnom serijalizacijom, TCP operacije sa rokovima,
-  učitavanje i validacija topologije.
+  učitavanje i validacija topologije, zajedničke funkcije izvršnih programa (`console.h`:
+  provera brojčanih argumenata i Ctrl+C).
 * `ikp_student1` — TP, TS, HashMap potomaka, izlazni FIFO (`outbound_queue.h/.cpp`) i
   planiranje ruta. `connect_children` ponavlja povezivanje dok dete ne počne da sluša.
 * `data_source` — slanje upita i prikaz rezultata i statusa.
@@ -49,13 +50,16 @@ biblioteci `ikp_common`, a deo Studenta 1 u `ikp_student1`.
 
 * `ikp_student2` — generički kružni bafer (`circular_buffer.h`), prijemni bafer
   (`inbound_buffer.h`), thread pool sa 3 radnika, tabela aktivnih upita sa agregacijom
-  (`QueryTable`) i `AggregatorNode` (TC, TOZ, radnici, watchdog za rokove i objedinjeni
-  Update).
+  (`QueryTable`), HashMapa poslednjih stanja potomaka (`ChildStateTable`), `AggregatorNode`
+  (TC, TOZ, radnici, watchdog za rokove i objedinjeni Update) i izborno mesto (`Station` i
+  `TurnoutHistory`).
 * `aggregator` — izvršni program jednog agregatora.
 * `data_destination` — izvršni program izbornog mesta. Odgovara na upite do zadatog
   vremena (presek) i samostalno šalje Update. Samostalan je jer `Transport` podržava
   samo agregatore.
-* `student2_tests` — testovi bafera, pool-a i agregacije.
+* `student2_tests` — testovi bafera, pool-a, agregacije, stanja potomaka i istorije.
+* `integration_tests` — celo stablo u jednom procesu: upiti, istovremeni upiti, više izvora
+  zaredom, Update, otkaz izbornog mesta i kaskadno gašenje.
 * `scripts/run_test.ps1` — pokreće celu mrežu i izvor (vidi dole).
 
 Rokovi, pravila statusa, objedinjavanje Update poruka i odgovor izbornog mesta
@@ -86,8 +90,8 @@ Napomene uz skriptu:
   build programi su u `build-vs\Debug` i skripta ih ne nalazi.
 * Na početku zaustavlja sve procese `aggregator` i `data_destination` na računaru
   (ostaci prethodnog pokretanja bi zauzimali iste portove).
-* Čvorovi se sami gase kad izvor završi i zatvori vezu (gašenje se kaskadno prenosi niz
-  stablo), pa se za svaki novi test mreža ponovo pokreće. Skripta to radi sama.
+* Skripta pokreće koren sa argumentom `once`, pa se mreža sama ugasi posle tog izvora
+  (gašenje se kaskadno prenosi niz stablo). Svako pokretanje skripte diže novu mrežu.
 
 ### Ručno
 
@@ -102,12 +106,17 @@ Svaki program u svom prozoru, redom od listova ka korenu, pa izvor:
 .\build\aggregator.exe config\example.topology 20
 .\build\aggregator.exe config\example.topology 1
 .\build\data_source.exe 127.0.0.1 27001 country 0 0 5
+.\build\data_source.exe 127.0.0.1 27001 region 10 0 5
 ```
+
+Mreža ostaje živa između izvora, pa se `data_source` može pokretati više puta sa
+različitim upitima. Koren opslužuje izvore jedan po jedan, a sledeći čeka u redu.
 
 * `data_destination TOPOLOGIJA ID UPISANI [INTERVAL_MS] [BROJ_UPDATE]` — ID izbornog mesta,
   broj upisanih birača, pauza između izmena i broj izmena (svaka povećava broj izašlih za 1).
-* `aggregator TOPOLOGIJA ID [TAJMAUT_PO_NIVOU_MS]` — podrazumevano 1000 ms po nivou stabla.
-* Zaustavljanje: Ctrl+C u prozoru programa.
+* `aggregator TOPOLOGIJA ID [TAJMAUT_PO_NIVOU_MS [once]]` — podrazumevano 1000 ms po nivou
+  stabla. Sa `once` se koren gasi posle prvog izvora.
+* Zaustavljanje cele mreže: Ctrl+C u prozoru korena (čvor 1). Ostali se gase kaskadno.
 
 ## Pokretanje izvora
 
@@ -125,8 +134,8 @@ Update poruke koje stignu od korena (`update=<senderId> ...`). Presek je Unix vr
 sekundama, a 0 označava poslednje stanje. Za državu je cilj 0, za region je
 `regionId`, a za izborno mesto `nodeId`. Izlaznost se računa iz ukupnih brojeva
 upisanih i izašlih. Izvor prikazuje i status delimičnog ili neuspešnog rezultata.
-Izvor koristi jednu TCP sesiju, jedinstven requestId unutar te sesije i jedan
-aktivan upit istovremeno. Transport podržava više aktivnih ID-jeva.
+Izvor koristi jednu TCP sesiju i jedan aktivan upit istovremeno. requestId počinje od
+trenutnog vremena, pa je jedinstven i između izvora, a ispisuje se redni broj upita. Transport podržava više aktivnih ID-jeva.
 
 ## Povezivanje Studenta 1 i Studenta 2
 
@@ -136,16 +145,17 @@ svoj deo sa transportom Studenta 1 preko `AggregatorNode`.
 Stablo se preporučeno pokreće od listova ka korenu, pa izvor. Roditelj pokrenut pre
 deteta ponavlja povezivanje do isteka roka `connect_children` (podrazumevano 30 s). Svaki čvor učitava istu
 topologiju. Aktivna topologija i veze su nepromenljive do gašenja procesa.
-Posle prekida veze aplikacija završava sesiju i ponovo se pokreće uz novu
-instancu transporta. Automatsko ponovno povezivanje nije deo ovog protokola.
+Koren posle odlaska izvora čeka sledeći. Veza između čvorova stabla se ne obnavlja:
+čvor bez roditelja se gasi, a dete koje otkaže računa se kao Failed do ponovnog
+pokretanja mreže.
 
 ## Poznata ograničenja
 
 * Update poruke ne nose identitet izbornog mesta: svaki skok upisuje svoj `senderId`,
   pa izvor ispisuje samo čvor od kog Update stiže (koren).
 * Presek je u sekundama, pa izmene u istoj sekundi dele isti presek.
-* Jedan TS i jedan ograničen prijemni bafer služe oba smera. Izvor šalje upite jedan
-  po jedan, pa veliki broj istovremenih upita nije testiran.
+* Jedan TS i jedan ograničen prijemni bafer služe oba smera. Testirano je 200 istovremenih
+  upita, ali ne i hiljade.
 * Nalaz o zagušenju pri velikom broju objava i njegova ispravka (objedinjavanje Update
   poruka) opisani su u [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 

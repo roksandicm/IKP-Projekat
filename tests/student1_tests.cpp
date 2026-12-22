@@ -461,16 +461,25 @@ static void source_test(const char *executable, bool invalid_result = false)
     CloseHandle(output_write);
     SOCKET client = accept_tcp(listener, 5000);
     CHECK(client != INVALID_SOCKET);
+    uint64_t first_id = 0;
     for (unsigned i = 1; i <= 3; ++i)
     {
         Message m;
         CHECK(receive_message(client, m));
-        CHECK(m.type == MessageType::Query && m.sender_id == UINT32_MAX && m.request_id == i &&
+        if (i == 1)
+            first_id = m.request_id;
+        CHECK(m.type == MessageType::Query && m.sender_id == UINT32_MAX && m.request_id == first_id + i - 1 &&
               m.cutoff == 1700000000);
         Message update;
         update.type = MessageType::Update;
         update.sender_id = 1;
         CHECK(send_message(client, update));
+        // A late answer meant for a previous source must be skipped.
+        Message late = m;
+        late.type = MessageType::Result;
+        late.sender_id = 1;
+        late.request_id = first_id - 1;
+        CHECK(send_message(client, late));
         m.type = MessageType::Result;
         m.sender_id = 1;
         m.registered = 1000;

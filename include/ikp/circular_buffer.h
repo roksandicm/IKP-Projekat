@@ -20,6 +20,7 @@ namespace ikp
         CONDITION_VARIABLE readable_, writable_;
 
     public:
+        // capacity is the maximum number of stored items; 0 is treated as 1.
         explicit CircularBuffer(size_t capacity = 1024) : capacity_(capacity ? capacity : 1)
         {
             items_ = new T[capacity_];
@@ -27,6 +28,7 @@ namespace ikp
             InitializeConditionVariable(&readable_);
             InitializeConditionVariable(&writable_);
         }
+        // All producers and consumers must have finished before destruction.
         ~CircularBuffer()
         {
             close();
@@ -36,6 +38,7 @@ namespace ikp
         CircularBuffer(const CircularBuffer &) = delete;
         CircularBuffer &operator=(const CircularBuffer &) = delete;
 
+        // Stores a copy of item, blocking while full. Returns false after close().
         bool push(const T &item)
         {
             EnterCriticalSection(&lock_);
@@ -53,6 +56,8 @@ namespace ikp
             WakeConditionVariable(&readable_);
             return true;
         }
+        // Removes the oldest item, blocking while empty.
+        // Returns false only when closed and fully drained.
         bool pop(T &item)
         {
             EnterCriticalSection(&lock_);
@@ -70,6 +75,7 @@ namespace ikp
             WakeConditionVariable(&writable_);
             return true;
         }
+        // Rejects further pushes and wakes all blocked producers and consumers.
         void close()
         {
             EnterCriticalSection(&lock_);
@@ -78,6 +84,7 @@ namespace ikp
             WakeAllConditionVariable(&readable_);
             WakeAllConditionVariable(&writable_);
         }
+        // Current number of stored items.
         size_t size()
         {
             EnterCriticalSection(&lock_);

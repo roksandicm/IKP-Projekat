@@ -39,7 +39,8 @@ namespace ikp
     //  - TP thread reads queries from the parent (or Data Source) into InboundSink,
     //  - TS thread sends every outgoing frame (to children and to the parent),
     //  - children_ holds one TCP connection per direct child (read by Student 2's TC).
-    // Lifecycle: connect_children -> accept_and_start (or start) -> ... -> stop.
+    // Lifecycle: connect_children -> accept_and_start / listen_and_start / start -> ... -> stop.
+    // Inner nodes serve one parent session. The root may serve Data Sources one after another.
     class Transport
     {
         const Topology &topology_;
@@ -47,7 +48,11 @@ namespace ikp
         InboundSink &inbound_;
         HashMap<uint32_t, ChildConnection> children_;
         OutboundQueue outgoing_;
+        // Written only by TP (after start). TS reads it under parent_lock_.
         SOCKET parent_ = INVALID_SOCKET;
+        // Open only in listen_and_start mode; TP accepts the next Data Source on it.
+        SOCKET listener_ = INVALID_SOCKET;
+        CRITICAL_SECTION parent_lock_;
         HANDLE tp_ = nullptr;
         HANDLE ts_ = nullptr;
         volatile LONG stopping_ = 0;
@@ -56,8 +61,20 @@ namespace ikp
         bool used_ = false;
         static DWORD WINAPI receive_entry(void *context);
         static DWORD WINAPI send_entry(void *context);
-        // TP body: validates parent frames and pushes queries into the receive buffer.
+        // TP body: serves the parent session, or consecutive sessions while listener_ is open.
         void receive_parent();
+        // Validates frames of one session and pushes queries. Returns when the session ends.
+        void read_session();
+        // Waits for the next Data Source. Returns false when stopping.
+        bool accept_session();
+        // Closes the finished session. Waits until TS is not using the socket.
+        void close_session();
+        // Sends one frame to the current parent. Dropped silently if none is connected.
+        void send_to_parent(const Message &message);
+        // True if this instance was never started and all children are connected.
+        bool ready_to_start() const;
+        // Creates TS and TP. On failure no thread is left running.
+        bool launch();
         // TS body: pops the outbound FIFO and sends each frame until the queue is drained.
         void send_loop();
 
@@ -74,6 +91,9 @@ namespace ikp
         bool connect_children(DWORD timeout_ms = 30000);
         // Listens on this node's configured endpoint, accepts one parent, then starts TP/TS.
         bool accept_and_start(DWORD timeout_ms = 30000);
+        // Root only: listens and starts TP/TS at once, then serves Data Sources one after
+        // another until stop(). A closed or invalid session does not set parent_closed().
+        bool listen_and_start();
         // Starts TP/TS on an already accepted parent socket. Takes ownership only on success.
         // Parent identity comes from the topology; the root expects source ID UINT32_MAX.
         bool start(SOCKET parent);

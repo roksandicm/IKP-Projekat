@@ -1,7 +1,6 @@
+#include "ikp/console.h"
 #include "ikp/network.h"
-#include <errno.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 using namespace ikp;
 // Turnout in percent is computed only here, from the aggregated voter counts.
@@ -13,21 +12,15 @@ static void print_turnout(const char *label, uint64_t id, const Message &m)
            static_cast<unsigned long long>(id), static_cast<unsigned>(m.status),
            static_cast<unsigned long long>(m.registered), static_cast<unsigned long long>(m.voted), turnout);
 }
-// Parses a non-negative decimal number; rejects signs, spaces and overflow.
-static bool parse(const char *text, uint64_t &value)
+// Base for request IDs: Unix milliseconds in the upper bits. The root serves sources one
+// after another, so IDs must not repeat and later sources must use larger IDs.
+static uint64_t first_request_id()
 {
-    if (!text || !*text || *text == '-' || *text == '+')
-        return false;
-    for (const char *digit = text; *digit; ++digit)
-        if (*digit < '0' || *digit > '9')
-            return false;
-    char *end = nullptr;
-    errno = 0;
-    unsigned long long number = strtoull(text, &end, 10);
-    if (errno || *end)
-        return false;
-    value = number;
-    return true;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    uint64_t ticks = (static_cast<uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    uint64_t unix_ms = ticks / 10000 - UINT64_C(11644473600000);
+    return (unix_ms << 22) + 1;
 }
 int main(int argc, char **argv)
 {
@@ -39,9 +32,9 @@ int main(int argc, char **argv)
         return 2;
     }
     uint64_t port, target, cutoff, count, timeout = 10000;
-    if (!parse(argv[2], port) || !port || port > 65535 || !parse(argv[4], target) || target > UINT32_MAX ||
-        !parse(argv[5], cutoff) || !parse(argv[6], count) || !count || count > 10000000 ||
-        (argc == 8 && (!parse(argv[7], timeout) || !timeout || timeout > 3600000)))
+    if (!parse_number(argv[2], 65535, port) || !port || !parse_number(argv[4], UINT32_MAX, target) ||
+        !parse_number(argv[5], UINT64_MAX, cutoff) || !parse_number(argv[6], 10000000, count) || !count ||
+        (argc == 8 && (!parse_number(argv[7], 3600000, timeout) || !timeout)))
         return 2;
     Message query;
     query.sender_id = UINT32_MAX;
@@ -55,7 +48,8 @@ int main(int argc, char **argv)
         query.scope = Scope::Station;
     else
         return 2;
-    query.request_id = 1;
+    const uint64_t first_id = first_request_id();
+    query.request_id = first_id;
     if (!valid_message(query))
         return 2;
     Winsock winsock;
@@ -70,7 +64,7 @@ int main(int argc, char **argv)
     const ULONGLONG start = GetTickCount64();
     for (uint64_t i = 1; i <= count; ++i)
     {
-        query.request_id = i;
+        query.request_id = first_id + i - 1;
         if (!send_message(socket, query))
         {
             fprintf(stderr, "Send failed for request %llu.\n", static_cast<unsigned long long>(i));
@@ -94,6 +88,9 @@ int main(int argc, char **argv)
                 print_turnout("update", result.sender_id, result);
                 continue;
             }
+            // Late answer to a previous source that disconnected before receiving it.
+            if (result.type == MessageType::Result && result.request_id < first_id)
+                continue;
             if (result.type != MessageType::Result || result.request_id != query.request_id ||
                 result.scope != query.scope || result.target_id != query.target_id ||
                 result.cutoff != query.cutoff)
