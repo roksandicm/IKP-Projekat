@@ -73,6 +73,35 @@ trenutna obrada otkaza deteta i nova klasa `Station`. MinGW GCC 14.1.0, Debug.
 | 200 istovremenih upita (`integration`) | Svaki dobio tačan odgovor |
 | Broj handle-ova posle tri ponovljena životna ciklusa stabla | 73 pre i 73 posle |
 
+### Curenje memorije (CRT debug heap), 24. decembar 2026.
+
+MSVC Visual Studio 2022, Debug x64. Provera (`_CrtSetDbgFlag` sa `_CRTDBG_LEAK_CHECK_DF`) je
+dodata samo pri povezivanju probnog build-a, izvorni kod projekta nije menjan. Kontrolni
+program sa namernim curenjem od 100 bajtova je ispravno prijavljen.
+
+| Provera | Neoslobođeni blokovi |
+| --- | --- |
+| Mreža sa `once`: 5.000 upita + 60.000 objava, svih 7 čvorova i izvor | 0 |
+| Četiri izvora zaredom (8.000 upita) + 60.000 objava, ubijena stanica 102, Ctrl+Break u korenu | 0 (ubijena stanica ne daje izveštaj) |
+| `student1_tests`, `student2_tests`, `integration_tests` | 0, svi testovi prošli |
+
+Ova provera vidi samo CRT heap (`new`/`malloc`) i samo pri završetku procesa.
+
+### UMDH, 24. decembar 2026.
+
+UMDH 10.0.26100, MSVC RelWithDebInfo x64, simboli za `ntdll.dll` sa Microsoft servera. Snimak 0:
+posle 60.000 objava i 10.000 upita. Snimak 1: posle još 10.000. Snimak 2: posle još 20.000 upita.
+
+| Proces | Snimak 0 -> 1 | Snimak 1 -> 2 |
+| --- | --- | --- |
+| Agregatori 1 i 10 | +48 B | 0 B |
+| Agregatori 20 i 11 | +32 B | 0 B |
+| Stanice 101, 102 i 201 | +32 B | 0 B |
+| Kontrola: 1.000 namernih curenja od 100 B | +104.096 B, 1.001 alokacija | - |
+
+Rast ne zavisi od broja upita. Stack trace nije snimljen, pa poreklo početnih 32 do 48 B nije
+utvrđeno. Bez simbola za `ntdll.dll` UMDH ne vidi ni kontrolno curenje, pa takav rezultat ne važi.
+
 ### Poznata ograničenja
 
 * Pri prvom pokretanju `country 0 0 5` jednom je viđen Partial (5000 upisanih, oko 10 s).
@@ -86,5 +115,5 @@ trenutna obrada otkaza deteta i nova klasa `Station`. MinGW GCC 14.1.0, Debug.
 * Jedan TS i jedan ograničen prijemni bafer služe oba smera. Testirano je 200 istovremenih
   upita, ali ne i hiljade.
 
-Preostalo pre odbrane: dva stress testa sa asistentom, VS Profiler, UMDH, Performance
-Counters i PerfView/WinDbg, kao i MSVC build.
+Preostalo pre odbrane: dva stress testa sa asistentom, VS Profiler, Performance
+Counters i PerfView/WinDbg.
