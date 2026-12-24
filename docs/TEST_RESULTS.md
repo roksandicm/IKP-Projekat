@@ -99,6 +99,7 @@ posle 60.000 objava i 10.000 upita. Snimak 1: posle još 10.000. Snimak 2: posle
 | Stanice 101, 102 i 201 | +32 B | 0 B |
 | Kontrola: 1.000 namernih curenja od 100 B | +104.096 B, 1.001 alokacija | - |
 
+Izveštaji su u [umdh/](umdh/README.md).
 Rast ne zavisi od broja upita. Stack trace nije snimljen, pa poreklo početnih 32 do 48 B nije
 utvrđeno. Bez simbola za `ntdll.dll` UMDH ne vidi ni kontrolno curenje, pa takav rezultat ne važi.
 

@@ -1,0 +1,34 @@
+// Debug library initialized ...
+7FF78DEF0000-7FF78DEFFFFF DBGHELP: ikp_leak_control - private symbols & lines 
+        .\bad.pdb
+7FFD54D40000-7FFD54FA6FFF DBGHELP: ntdll - public symbols  
+        .\sym\ntdll.pdb\C3093720177DA6851519DCFFE8DF53FE1\ntdll.pdb
+7FFD53880000-7FFD5394AFFF DBGHELP: KERNEL32 - export symbols
+7FFD52620000-7FFD52A21FFF DBGHELP: KERNELBASE - export symbols
+7FFD52400000-7FFD5254BFFF DBGHELP: ucrtbase - export symbols
+7FFD42140000-7FFD4216BFFF DBGHELP: VCRUNTIME140 - export symbols
+//                                                                          
+// Each log entry has the following syntax:                                 
+//                                                                          
+// + BYTES_DELTA (NEW_BYTES - OLD_BYTES) NEW_COUNT allocs BackTrace TRACEID 
+// + COUNT_DELTA (NEW_COUNT - OLD_COUNT) BackTrace TRACEID allocations      
+//     ... stack trace ...                                                  
+//                                                                          
+// where:                                                                   
+//                                                                          
+//     BYTES_DELTA - increase in bytes between before and after log         
+//     NEW_BYTES - bytes in after log                                       
+//     OLD_BYTES - bytes in before log                                      
+//     COUNT_DELTA - increase in allocations between before and after log   
+//     NEW_COUNT - number of allocations in after log                       
+//     OLD_COUNT - number of allocations in before log                      
+//     TRACEID - decimal index of the stack trace in the trace database     
+//         (can be used to search for allocation instances in the original  
+//         UMDH logs).                                                      
+//                                                                          
+
+
++  104096 ( 168178 -  64082)   1136 allocs	BackTrace0
++    1001 (   1136 -    135)	BackTrace0	allocations
+
+Total increase == 104096 requested +  44096 overhead = 148192
