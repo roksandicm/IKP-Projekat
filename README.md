@@ -171,5 +171,4 @@ pokretanja mreže.
 * Nalaz o zagušenju pri velikom broju objava i njegova ispravka (objedinjavanje Update
   poruka) opisani su u [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 
-VS Profiler i PerfView/WinDbg ostaju za proveru integrisanog projekta.
 Rezultati testova su u [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).

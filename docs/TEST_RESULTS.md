@@ -119,6 +119,26 @@ uzorak na svaku sekundu; CPU 100% = jedno logičko jezgro (od 12).
 
 Provera skripte: kad se test prekine pre kraja objava (200 upita), konačan zbir se prijavi kao FAIL.
 
+### CPU profil i WinDbg, 24. decembar 2026.
+
+MSVC RelWithDebInfo x64, koren mreže sa 4 agregatora i 3 stanice. Profil: `VSDiagnostics.exe`
+(kolektor VS 2022 profajlera, CPU Usage). Zauzeće po nitima mereno je posebno, po tri puta;
+100% = jedno logičko jezgro.
+
+| Nit korena | 15.000 uzastopnih upita | 60.000 upita, 64 istovremena |
+| --- | --- | --- |
+| TS | 14 do 18% | 78 do 82% |
+| TC | 6 do 7% | 32 do 35% |
+| TOZ | 6 do 8% | 27 do 33% |
+| TP | 3 do 4% | 14 do 17% |
+| Svaki radnik | 1 do 4% | 7 do 12% |
+
+* Propusnost sa 64 istovremena upita: 16.744 do 17.416 upita u sekundi. Najbliži zasićenju je TS.
+  `Transport::send_loop` troši 43% CPU vremena korena, skoro sve u `send`.
+* Naš kod troši oko 3% CPU vremena agregatora; ostalo su jezgro, mrežni sloj i sistemske biblioteke.
+* `cdb` (`~*kc`, `!runaway`, `!locks`): sve niti čekaju ili rade na očekivanom mestu, nema zauzetih
+  kritičnih sekcija. Posle `qd` svih 20.000 upita završeno, svi procesi izašli sa kodom 0.
+
 ### Poznata ograničenja
 
 * Pri prvom pokretanju `country 0 0 5` jednom je viđen Partial (5000 upisanih, oko 10 s).
@@ -132,4 +152,3 @@ Provera skripte: kad se test prekine pre kraja objava (200 upita), konačan zbir
 * Jedan TS i jedan ograničen prijemni bafer služe oba smera. Testirano je 200 istovremenih
   upita, ali ne i hiljade.
 
-Preostalo pre odbrane: VS Profiler i PerfView/WinDbg.
