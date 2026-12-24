@@ -102,6 +102,23 @@ posle 60.000 objava i 10.000 upita. Snimak 1: posle još 10.000. Snimak 2: posle
 Rast ne zavisi od broja upita. Stack trace nije snimljen, pa poreklo početnih 32 do 48 B nije
 utvrđeno. Bez simbola za `ntdll.dll` UMDH ne vidi ni kontrolno curenje, pa takav rezultat ne važi.
 
+### Dva stress testa i Performance Counters, 24. decembar 2026.
+
+`scripts/stress_test.ps1`, MSVC Release x64, tri ponavljanja. Brojači su zbir za sve agregatore,
+uzorak na svaku sekundu; CPU 100% = jedno logičko jezgro (od 12).
+
+| Veličina | `flood`: 3 stanice, 4.500.000 objava, 15.000 upita | `failure`: 40 stanica, 4 regiona, 20.000 upita, ubijeno 8 stanica |
+| --- | --- | --- |
+| Vreme (s) | 23,0 / 25,0 / 22,0 | 16,1 / 10,3 / 10,4 |
+| Odgovori | 15.000 Ok | 2.093 / 5.810 / 5.299 Ok, ostali Partial |
+| Konačan zbir | 4.500.000, tačan | 32.000, tačan za 32 preostale stanice |
+| Prosečan CPU | 384 / 313 / 405% | 192 / 309 / 313% |
+| Privatna memorija (KB) | 5412 do 5556 | 6668 do 6940 |
+| Handle-ovi tokom upita | 314 | 429 (415 u jednom uzorku pri gašenju) |
+| Preostali procesi | svi završili sa kodom 0 | svi završili sa kodom 0 |
+
+Provera skripte: kad se test prekine pre kraja objava (200 upita), konačan zbir se prijavi kao FAIL.
+
 ### Poznata ograničenja
 
 * Pri prvom pokretanju `country 0 0 5` jednom je viđen Partial (5000 upisanih, oko 10 s).
@@ -115,5 +132,4 @@ utvrđeno. Bez simbola za `ntdll.dll` UMDH ne vidi ni kontrolno curenje, pa taka
 * Jedan TS i jedan ograničen prijemni bafer služe oba smera. Testirano je 200 istovremenih
   upita, ali ne i hiljade.
 
-Preostalo pre odbrane: dva stress testa sa asistentom, VS Profiler, Performance
-Counters i PerfView/WinDbg.
+Preostalo pre odbrane: VS Profiler i PerfView/WinDbg.

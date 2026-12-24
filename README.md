@@ -93,6 +93,18 @@ Napomene uz skriptu:
 * Skripta pokreće koren sa argumentom `once`, pa se mreža sama ugasi posle tog izvora
   (gašenje se kaskadno prenosi niz stablo). Svako pokretanje skripte diže novu mrežu.
 
+### Stress testovi
+
+```powershell
+.\scripts\stress_test.ps1            # oba testa, oko 40 s
+.\scripts\stress_test.ps1 -Test 1    # masovne objave tokom upita
+.\scripts\stress_test.ps1 -Test 2    # 40 izbornih mesta, 8 se gasi tokom upita
+```
+
+Skripta sama traži programe, prvo Release pa Debug, u `build-vs\` i `build\` (ili `-Bin`). Ispisuje
+PASS/FAIL za svaku proveru i Performance Counters svih agregatora. Imena brojača su na
+engleskom, pa na Windowsu na drugom jeziku brojači mogu izostati, a provere i dalje rade.
+
 ### Ručno
 
 Svaki program u svom prozoru, redom od listova ka korenu, pa izvor:
@@ -159,6 +171,5 @@ pokretanja mreže.
 * Nalaz o zagušenju pri velikom broju objava i njegova ispravka (objedinjavanje Update
   poruka) opisani su u [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 
-VS Profiler, UMDH, Performance Counters, PerfView/WinDbg i dva stress testa
-dogovorena sa asistentom ostaju za proveru integrisanog projekta.
+VS Profiler i PerfView/WinDbg ostaju za proveru integrisanog projekta.
 Rezultati testova su u [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
