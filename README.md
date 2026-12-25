@@ -69,6 +69,13 @@ opisani su u odeljku "Dopune iz implementacije" u [docs/INTERFACES.md](docs/INTE
 
 Prvo kompajliraj projekat (odeljak iznad), pa u korenu repoa:
 
+### Iz Visual Studija (F5)
+
+Otvori `build-vs\IKPProjekat.sln`, desni klik na projekat `demo` → *Set as Startup Project*, pa F5.
+Pokreću se 3 izborna mesta i 4 agregatora, a u prozoru `IKP demo - menu` se biraju upiti. Za kraj izaberi 0
+i pritisni Ctrl+C u prozoru korena. Debugger je zakačen za meni. Za breakpoint u agregatoru:
+*Debug → Attach to Process* → `aggregator.exe`.
+
 ### Pomoću skripte
 
 ```powershell

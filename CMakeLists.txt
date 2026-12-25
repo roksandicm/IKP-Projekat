@@ -44,6 +44,17 @@ foreach(target ikp_common ikp_student1 ikp_student2 data_source data_destination
     endif()
 endforeach()
 
+# ---- Visual Studio: F5 starts the whole network ----
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+    add_custom_target(demo ALL SOURCES scripts/demo.ps1)
+    add_dependencies(demo data_source data_destination aggregator)
+    set_target_properties(demo PROPERTIES
+        VS_DEBUGGER_COMMAND "$ENV{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe"
+        VS_DEBUGGER_COMMAND_ARGUMENTS "-NoProfile -ExecutionPolicy Bypass -File \"${CMAKE_CURRENT_SOURCE_DIR}/scripts/demo.ps1\" -Bin \"${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>\""
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT demo)
+endif()
+
 enable_testing()
 add_test(NAME student1 COMMAND student1_tests "${CMAKE_CURRENT_SOURCE_DIR}/config/example.topology" "$<TARGET_FILE:data_source>")
 set_tests_properties(student1 PROPERTIES TIMEOUT 120)
